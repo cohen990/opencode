@@ -253,7 +253,7 @@ function tail(text: string, maxLines: number, maxBytes: number) {
 }
 
 const parse = Effect.fn("BashTool.parse")(function* (command: string, ps: boolean) {
-  const tree = yield* Effect.promise(() => parser().then((p) => (ps ? p.ps : p.bash).parse(command)))
+  const tree = yield* Effect.promise(() => parser().then((p) => (ps ? (p.ps ?? p.bash) : p.bash).parse(command)))
   if (!tree) throw new Error("Failed to parse command")
   return tree.rootNode
 })
@@ -314,16 +314,19 @@ const parser = lazy(async () => {
   const { default: bashWasm } = await import("tree-sitter-bash/tree-sitter-bash.wasm" as string, {
     with: { type: "wasm" },
   })
-  const { default: psWasm } = await import("tree-sitter-powershell/tree-sitter-powershell.wasm" as string, {
-    with: { type: "wasm" },
-  })
-  const bashPath = resolveWasm(bashWasm)
-  const psPath = resolveWasm(psWasm)
-  const [bashLanguage, psLanguage] = await Promise.all([Language.load(bashPath), Language.load(psPath)])
+  const bashLanguage = await Language.load(resolveWasm(bashWasm))
   const bash = new Parser()
   bash.setLanguage(bashLanguage)
-  const ps = new Parser()
-  ps.setLanguage(psLanguage)
+  const ps =
+    process.platform === "win32"
+      ? await import("tree-sitter-powershell/tree-sitter-powershell.wasm" as string, {
+          with: { type: "wasm" },
+        }).then(async ({ default: psWasm }) => {
+          const parser = new Parser()
+          parser.setLanguage(await Language.load(resolveWasm(psWasm)))
+          return parser
+        })
+      : undefined
   return { bash, ps }
 })
 
